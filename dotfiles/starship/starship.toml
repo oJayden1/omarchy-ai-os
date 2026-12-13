@@ -1,0 +1,41 @@
+# Omarchy AI OS — Starship Prompt Configuration
+
+format = """
+$directory\
+$git_branch\
+$git_status\
+$python\
+$cmd_duration\
+$line_break\
+$character"""
+
+add_newline = false
+
+[character]
+success_symbol = "[❯](bold #7aa2f7)"
+error_symbol = "[❯](bold #f7768e)"
+vicmd_symbol = "[❮](bold #bb9af7)"
+
+[directory]
+style = "bold #7aa2f7"
+truncation_length = 3
+truncation_symbol = "…/"
+
+[git_branch]
+symbol = " "
+style = "bold #bb9af7"
+format = "on [$symbol$branch]($style) "
+
+[git_status]
+style = "bold #f7768e"
+format = "([$all_status$ahead_behind]($style) )"
+
+[python]
+symbol = " "
+style = "bold #9ece6a"
+format = "via [$symbol$pyenv_prefix($version )]($style)"
+
+[cmd_duration]
+min_time = 2000
+style = "bold #e0af68"
+format = "took [$duration]($style) "
