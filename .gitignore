@@ -1,0 +1,13 @@
+# Python caches & virtualenvs
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.venv/
+
+# Local ISO build outputs & staged profile copies
+out/
+work/
+archiso/airootfs/opt/os-agentd/
+archiso/airootfs/home/pilot/
+archiso/airootfs/etc/skel/.config/
+archiso/airootfs/usr/local/lib/os-agentd/

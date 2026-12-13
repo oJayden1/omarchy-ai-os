@@ -1,0 +1,103 @@
+name: Build Omarchy AI OS ISO
+
+on:
+  workflow_dispatch:
+    inputs:
+      release_tag:
+        description: "Optional GitHub Release tag (defaults to build-YYYYMMDD-SHA)"
+        required: false
+        type: string
+  push:
+    tags:
+      - "v*"
+
+permissions:
+  contents: write
+
+concurrency:
+  group: build-iso-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  build-iso:
+    name: Build Arch Linux Live/Install ISO
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Free runner disk space (>= 25 GB)
+        run: |
+          echo "=== Disk usage BEFORE cleanup ==="
+          df -h /
+
+          sudo rm -rf \
+            /usr/share/dotnet \
+            /usr/local/lib/android \
+            /opt/ghc \
+            /usr/local/share/boost \
+            /opt/hostedtoolcache/CodeQL \
+            /usr/share/swift \
+            /usr/local/lib/node_modules
+
+          docker system prune -af --volumes || true
+          sudo apt-get clean || true
+
+          echo "=== Disk usage AFTER cleanup ==="
+          df -h /
+
+      - name: Build ISO with mkarchiso in archlinux:latest container
+        run: |
+          mkdir -p "${{ github.workspace }}/out"
+
+          docker run --rm --privileged \
+            -v "${{ github.workspace }}:/workspace" \
+            -w /workspace \
+            archlinux:latest \
+            bash -euo pipefail -c '
+              pacman-key --init
+              pacman-key --populate archlinux
+              pacman -Syu --noconfirm archiso
+
+              bash /workspace/archiso/prepare-profile.sh
+
+              mkarchiso -v -w /tmp/archiso-work -o /workspace/out /workspace/archiso
+              rm -rf /tmp/archiso-work
+            '
+
+          ls -lh "${{ github.workspace }}/out"
+
+      - name: Generate SHA256SUMS.txt
+        working-directory: ${{ github.workspace }}/out
+        run: |
+          sha256sum *.iso > SHA256SUMS.txt
+          cat SHA256SUMS.txt
+
+      - name: Determine release tag
+        id: release_meta
+        run: |
+          if [[ "${{ github.ref_type }}" == "tag" ]]; then
+            TAG="${{ github.ref_name }}"
+            PRERELEASE="false"
+          elif [[ -n "${{ inputs.release_tag }}" ]]; then
+            TAG="${{ inputs.release_tag }}"
+            PRERELEASE="true"
+          else
+            SHORT_SHA="${GITHUB_SHA::7}"
+            TAG="build-$(date -u +%Y%m%d)-${SHORT_SHA}"
+            PRERELEASE="true"
+          fi
+          echo "tag=${TAG}" >> "${GITHUB_OUTPUT}"
+          echo "prerelease=${PRERELEASE}" >> "${GITHUB_OUTPUT}"
+
+      - name: Publish ISO and checksums to GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ steps.release_meta.outputs.tag }}
+          name: Omarchy AI OS (${{ steps.release_meta.outputs.tag }})
+          prerelease: ${{ steps.release_meta.outputs.prerelease }}
+          generate_release_notes: true
+          files: |
+            out/*.iso
+            out/SHA256SUMS.txt

@@ -1,0 +1,163 @@
+#!/usr/bin/env bash
+# Omarchy AI OS — Interactive VirtualBox Disk Installer (/usr/local/bin/install-to-disk)
+# Formats a target virtual disk (default: /dev/sda) with ext4 + systemd-boot (UEFI)
+# or GRUB (BIOS) and copies the live system for permanent installation.
+
+set -euo pipefail
+
+if [[ "${EUID}" -ne 0 ]]; then
+    if command -v sudo >/dev/null 2>&1; then
+        exec sudo "$0" "$@"
+    fi
+    printf 'Error: install-to-disk must be run as root.\n' >&2
+    exit 1
+fi
+
+BOOT_MODE="bios"
+if [[ -d /sys/firmware/efi/efivars ]]; then
+    BOOT_MODE="uefi"
+fi
+
+printf '\n============================================================\n'
+printf '  Omarchy AI OS — Permanent Disk Installer\n'
+printf '============================================================\n'
+printf 'Detected boot mode : %s\n' "${BOOT_MODE^^}"
+printf 'Available disks:\n\n'
+lsblk -d -p -n -l -o NAME,SIZE,MODEL,TRAN | sed 's/^/  /'
+printf '\n'
+
+read -r -p "Target disk to format and install onto [/dev/sda]: " TARGET_DISK
+TARGET_DISK="${TARGET_DISK:-/dev/sda}"
+
+if [[ ! -b "$TARGET_DISK" ]]; then
+    printf 'Error: %s is not a valid block device.\n' "$TARGET_DISK" >&2
+    exit 1
+fi
+
+printf '\nWARNING: ALL DATA ON %s WILL BE PERMANENTLY ERASED!\n' "$TARGET_DISK"
+read -r -p "Type YES to continue: " CONFIRM
+if [[ "$CONFIRM" != "YES" ]]; then
+    printf 'Installation cancelled.\n'
+    exit 0
+fi
+
+# Determine partition suffix (handles both /dev/sda1 and /dev/nvme0n1p1)
+PART_PREFIX="${TARGET_DISK}"
+if [[ "$TARGET_DISK" =~ [0-9]$ ]]; then
+    PART_PREFIX="${TARGET_DISK}p"
+fi
+
+cleanup() {
+    set +e
+    umount -R /mnt 2>/dev/null || true
+}
+trap cleanup EXIT
+
+printf '\n[1/6] Partitioning %s (%s)...\n' "$TARGET_DISK" "${BOOT_MODE^^}"
+umount -R /mnt 2>/dev/null || true
+wipefs -af "$TARGET_DISK"
+
+if [[ "$BOOT_MODE" == "uefi" ]]; then
+    parted -s "$TARGET_DISK" mklabel gpt
+    parted -s "$TARGET_DISK" mkpart ESP fat32 1MiB 513MiB
+    parted -s "$TARGET_DISK" set 1 esp on
+    parted -s "$TARGET_DISK" mkpart primary ext4 513MiB 100%
+    EFI_PART="${PART_PREFIX}1"
+    ROOT_PART="${PART_PREFIX}2"
+else
+    parted -s "$TARGET_DISK" mklabel msdos
+    parted -s "$TARGET_DISK" mkpart primary ext4 1MiB 100%
+    parted -s "$TARGET_DISK" set 1 boot on
+    EFI_PART=""
+    ROOT_PART="${PART_PREFIX}1"
+fi
+
+partprobe "$TARGET_DISK" || true
+sleep 2
+
+printf '[2/6] Formatting filesystems...\n'
+if [[ -n "$EFI_PART" ]]; then
+    mkfs.fat -F32 -n OMARCHY_EFI "$EFI_PART"
+fi
+mkfs.ext4 -F -L omarchy-root "$ROOT_PART"
+
+printf '[3/6] Mounting target partitions...\n'
+mount "$ROOT_PART" /mnt
+if [[ -n "$EFI_PART" ]]; then
+    mkdir -p /mnt/boot
+    mount "$EFI_PART" /mnt/boot
+fi
+
+printf '[4/6] Copying live system to %s (this may take a few minutes)...\n' "$ROOT_PART"
+rsync -aAXH --info=progress2 \
+    --exclude='/dev/*' \
+    --exclude='/proc/*' \
+    --exclude='/sys/*' \
+    --exclude='/tmp/*' \
+    --exclude='/run/*' \
+    --exclude='/mnt/*' \
+    --exclude='/media/*' \
+    --exclude='/lost+found' \
+    --exclude='/etc/os-agentd/token' \
+    / /mnt/
+
+mkdir -p /mnt/{dev,proc,sys,tmp,run,mnt,media}
+chmod 1777 /mnt/tmp
+
+printf '[5/6] Configuring fstab and initramfs for disk boot...\n'
+genfstab -U /mnt > /mnt/etc/fstab
+
+# Remove live-ISO-only archiso mkinitcpio hook and regenerate standard disk initramfs
+rm -f /mnt/etc/mkinitcpio.conf.d/archiso.conf
+cat >/mnt/etc/mkinitcpio.d/linux-lts.preset <<'EOF'
+ALL_kver="/boot/vmlinuz-linux-lts"
+PRESETS=('default')
+default_image="/boot/initramfs-linux-lts.img"
+EOF
+
+cat >/mnt/etc/mkinitcpio.conf.d/omarchy-disk.conf <<'EOF'
+HOOKS=(base udev autodetect modconf kms keyboard keymap consolefont block filesystems fsck)
+COMPRESSION="zstd"
+EOF
+
+# Copy the live kernel image into /mnt/boot if needed
+if [[ ! -f /mnt/boot/vmlinuz-linux-lts ]]; then
+    for kpath in /run/archiso/bootmnt/arch/boot/x86_64/vmlinuz-linux-lts /usr/lib/modules/*/vmlinuz; do
+        if [[ -f "$kpath" ]]; then
+            cp -f "$kpath" /mnt/boot/vmlinuz-linux-lts
+            break
+        fi
+    done
+fi
+
+arch-chroot /mnt mkinitcpio -P
+
+printf '[6/6] Installing %s bootloader...\n' "${BOOT_MODE^^}"
+ROOT_UUID="$(blkid -s UUID -o value "$ROOT_PART")"
+
+if [[ "$BOOT_MODE" == "uefi" ]]; then
+    arch-chroot /mnt bootctl install
+    cat >/mnt/boot/loader/loader.conf <<'EOF'
+default omarchy.conf
+timeout 3
+console-mode keep
+EOF
+    cat >/mnt/boot/loader/entries/omarchy.conf <<EOF
+title   Omarchy AI OS (linux-lts)
+linux   /vmlinuz-linux-lts
+initrd  /initramfs-linux-lts.img
+options root=UUID=${ROOT_UUID} rw quiet
+EOF
+else
+    arch-chroot /mnt grub-install --target=i386-pc --recheck "$TARGET_DISK"
+    arch-chroot /mnt grub-mkconfig -o /boot/grub/grub.cfg
+fi
+
+sync
+printf '\n============================================================\n'
+printf '  Installation complete!\n'
+printf '============================================================\n'
+printf 'Next steps:\n'
+printf '  1. Power off or reboot: sudo reboot\n'
+printf '  2. Eject the Omarchy AI OS ISO from VirtualBox Optical Drive.\n'
+printf '  3. Boot directly into your persistent Omarchy AI OS disk.\n\n'

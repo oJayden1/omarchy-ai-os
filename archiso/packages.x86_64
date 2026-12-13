@@ -1,0 +1,66 @@
+# Omarchy AI OS — Arch Linux package list (x86_64)
+# All packages are from official Arch core/extra repos (no AUR helpers).
+# Engineered to stay lean (< 1.6 GB zstd-compressed ISO) for VirtualBox.
+
+# Base system & LTS kernel
+base
+linux-lts
+mkinitcpio
+mkinitcpio-archiso
+
+# Bootloaders & disk installation utilities
+syslinux
+grub
+efibootmgr
+dosfstools
+e2fsprogs
+parted
+arch-install-scripts
+rsync
+
+# Networking, SSH & remote tunnel
+networkmanager
+openssh
+curl
+ca-certificates
+openssl
+cloudflared
+
+# Core CLI & text-first developer workflow
+sudo
+git
+jq
+tmux
+foot
+starship
+fzf
+ripgrep
+neovim
+btop
+lazygit
+
+# Hyprland desktop & Omarchy UX (VirtualBox VMSVGA-safe)
+hyprland
+waybar
+fuzzel
+mako
+libnotify
+wlr-randr
+grim
+wl-clipboard
+adwaita-icon-theme
+ttf-jetbrains-mono-nerd
+mesa
+polkit
+dbus
+xdg-utils
+
+# Secondary graphical app (Super+B)
+chromium
+
+# AI Control Layer (os-agentd + osctl) runtime
+python
+python-pip
+
+# Oracle VirtualBox Guest Additions (in-kernel vboxguest/vboxsf/vboxvideo on linux-lts)
+virtualbox-guest-utils
