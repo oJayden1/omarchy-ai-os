@@ -1,0 +1,19 @@
+[Unit]
+Description=Omarchy AI OS Control Daemon (os-agentd)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+Environment=OS_AGENT_HOST=0.0.0.0
+Environment=OS_AGENT_PORT=8765
+Environment=OS_AGENT_TOKEN_FILE=/etc/os-agentd/token
+ExecStartPre=/usr/local/lib/os-agentd/init-token.sh
+ExecStart=/usr/bin/python3 -m os_agentd.server
+Restart=on-failure
+RestartSec=3
+StandardOutput=journal
+StandardError=journal
+
+[Install]
+WantedBy=multi-user.target
